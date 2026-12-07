@@ -1,5 +1,7 @@
-mesa
-numpy
-pandas
+mesa>=3.5
+solara
+altair
+networkx
 matplotlib
+pandas
 pytest

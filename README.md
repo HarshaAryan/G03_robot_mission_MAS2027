@@ -1,188 +1,99 @@
 # G03 - Robot Mission MAS 2027
 
-Multi-Agent Systems project, 3rd year / M2 Artificial Intelligence, CentraleSupelec, 2026-2027.
-Self-organisation of robots in a hostile environment.
+Multi-Agent Systems project (CentraleSupelec, 2026-2027): robots collect, transform and store hazardous waste in a three-zone environment.
 
-Brief and launch slides: [`docs/brief/robot_mission_2026_2027.pdf`](docs/brief/robot_mission_2026_2027.pdf), [`docs/brief/Multi_Agent_Systems_Project_Launch_2026_2027.pptx`](docs/brief/Multi_Agent_Systems_Project_Launch_2026_2027.pptx).
+Status: **Phase 1 (Step 1, agents without communication) is implemented.** Steps 2-4 (communication, uncertainty, supervisor) are planned, see the end.
 
-Status: scaffold only. Sections marked TODO are filled in as each stage is completed.
+Course documents: [`docs/brief/`](docs/brief/). Architecture notes: [`docs/multi_agent_robotic_mission_architecture_brief.md`](docs/multi_agent_robotic_mission_architecture_brief.md).
 
----
+## Mission
 
-## A. Understand the system
+The grid is split west to east into three zones: z1 (radioactivity 0-0.33), z2 (0.33-0.66), z3 (0.66-1). Green wastes start in z1. The disposal cell is a random cell of the easternmost column.
 
-### 1. Context and objective
-A fleet of robots must collect hazardous waste, transform it and carry it to a secure disposal cell. The grid is split west to east into three zones of increasing radioactivity:
+| Robot | Allowed zones | Task |
+|-------|---------------|------|
+| Green | z1 | pick up 2 green, transform into 1 yellow, drop it on the z1/z2 border |
+| Yellow | z1, z2 | pick up 2 yellow, transform into 1 red, drop it on the z2/z3 border |
+| Red | z1, z2, z3 | pick up 1 red, carry it to the disposal cell and put it away |
 
-| Zone | Radioactivity | Content |
-|------|---------------|---------|
-| z1 | low, 0 - 0.33 | random number of initial green wastes |
-| z2 | medium, 0.33 - 0.66 | transit |
-| z3 | high, 0.66 - 1 | waste disposal cell (easternmost column, random row) |
+No robot can finish the chain alone, so the mission requires hand-overs at zone borders.
 
-Waste chain: 2 green -> 1 yellow -> (2 yellow) -> 1 red -> disposal. Each robot can carry its output only up to its own eastern border, so the mission needs hand-overs between robot types.
-
-### 2. Model assumptions and simplifications
-TODO: grid size, wrap-around, one-robot-per-cell policy, number of robots per type, initial waste count, how the disposal cell is chosen.
-
-### 3. Architecture
+## Architecture
 
 | File | Role |
 |------|------|
-| `objects.py` | Behaviourless agents: `Radioactivity` (zone, level), `WasteDisposalZone`, `Waste` (green/yellow/red) |
-| `agents.py` | `GreenAgent`, `YellowAgent`, `RedAgent` with the percepts -> deliberate -> do loop |
-| `model.py` | `RobotMission` model: grid, scheduling, data collection, and `do(agent, action)` |
-| `supervisors.py` | Step 4: `Supervisor` interface, `MockSupervisor`, `SymbolicSupervisor`, `LLMSupervisor` |
-| `run.py` | Launches a simulation |
-| `server.py` | Visualisation |
-| `docs/` | Experiment log, prompt log, decision log, brief |
+| `objects.py` | Passive objects: `Radioactivity`, `WasteDisposalZone`, `Waste` |
+| `actions.py` | Action proposals: move, pickup, transform, drop, wait |
+| `agents.py` | `GreenAgent`, `YellowAgent`, `RedAgent`; `update`, `deliberate`, `step_agent` |
+| `model.py` | `RobotMission`: grid, scheduling, data collection, `do(agent, action)` |
+| `run.py` | Headless run, prints a summary and saves the chart |
+| `server.py` | Solara visualisation |
+| `tests/` | pytest tests |
 
 ```mermaid
 flowchart LR
-    A[Robot agent<br/>knowledge] -- action --> M[Model.do<br/>checks feasibility]
-    M -- percepts of adjacent tiles --> A
-    A -- reports --> S[Supervisor<br/>step 4]
-    S -- directive (bias only) --> A
+    A["Robot agent<br/>knowledge"] -- "action proposal" --> M["Model.do<br/>validates and applies"]
+    M -- "percepts: own cell + 4 neighbours" --> A
 ```
 
-### 4. Agent roles and the perceive-deliberate-act cycle
-
-| Robot | Zones | Task |
-|-------|-------|------|
-| Green | z1 | pick up 2 green, transform into 1 yellow, carry it east |
-| Yellow | z1, z2 | pick up 2 yellow, transform into 1 red, carry it east |
-| Red | z1, z2, z3 | pick up 1 red, carry it to the disposal zone and put it away |
+Control flow of one agent step (`RobotAgent.step_agent`):
 
 ```python
-def step_agent(self):
-    update(self.knowledge, percepts)
-    action = deliberate(self.knowledge)
-    percepts = self.model.do(self, action)
+update(self.knowledge, percepts)
+action = deliberate(self.knowledge)
+percepts = self.model.do(self, action)
 ```
 
-Rules:
-- `self.knowledge` holds the agent's beliefs (at minimum, percepts and past actions).
-- `deliberate()` may read only its argument, never any outside variable.
-- The agent never mutates the world; it only submits an action, and the environment applies the consequences.
+- `deliberate()` reads only its `knowledge` argument; the grid is never accessible to it.
+- Only `Model.do()` changes the world. An infeasible action does nothing and is counted in `failed_actions`.
+- Percepts are a dictionary: `{"pos", "cells": {pos: {wastes, robots, radioactivity, disposal}}, "result"}`.
 
-### 5. Environment, actions, constraints
-Actions: move to an adjacent tile, pick up, transform, put down (and later: communicate, re-observe). `Model.do` verifies feasibility, because an agent may believe an action is feasible and be mistaken, then applies it and returns percepts as a dictionary `{pos: {tile contents}}`.
+### Agent policy (Step 1)
+Knowledge: position, carried wastes, remembered positions of seen input wastes, visit counts per cell.
 
----
+Priority of rules in `deliberate`:
+1. Carrying the output waste: go east and drop it at the zone border (red robot: look for the disposal cell and drop it there).
+2. Holding a full set of input wastes: transform.
+3. Input waste on the current cell and room to carry it: pick up.
+4. Otherwise go to the nearest remembered input waste, else to the least visited neighbouring cell.
 
-## B. Install and run
+The robot knows its zone limit only as a maximum radioactivity it tolerates, and detects a border when the next cell to the east exceeds it.
 
-### 6. Prerequisites
-Python 3.10+ (TODO: confirm tested version), packages in `requirements.txt`.
+Deadlock rule: if a robot holds a lone partial load (for example 1 green) for 30 steps without seeing any waste, it drops it and ignores wastes for 40 steps, so another robot can pair it. Without this, two robots each holding one waste can block the mission forever (seen with seed 4).
 
-### 7. Installation
+## Install and run
+
 ```bash
 git clone https://github.com/HarshaAryan/G03_robot__mission_MAS2027.git
 cd G03_robot__mission_MAS2027
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+python run.py --seed 0        # headless, saves results/step1_wastes.png
+solara run server.py          # visualisation in the browser
+python -m pytest              # tests
 ```
 
-### 8. Launch the simulation and visualisation
-```bash
-python run.py        # headless run
-python server.py     # visualisation (TODO: exact command once implemented)
-```
+Tested with Python 3.14 and Mesa 3.5. A FutureWarning about the `seed` keyword and deprecated visualisation helpers is expected.
 
-### 9. Tests and experiments
-```bash
-pytest               # unit tests (TODO)
-python experiments.py --stage 1 --runs 10   # TODO
-```
+Default model: 15x10 grid, 3 robots per type, 12 green wastes. The mission ends when `n_waste // 4` red wastes are stored (4 green -> 2 yellow -> 1 red) or after `max_steps` (1000).
 
-### 10. Example and troubleshooting
-TODO: example command, expected output, common issues.
+## Step 1 results
 
-LLM supervisor: set the key in your environment (for example `export LLM_API_KEY=...`); never commit it. Without a key, everything runs end to end with `MockSupervisor`.
+Example, seed 0: all 3 red wastes stored after 119 steps, 1 failed action. Over seeds 0-29 all runs complete, mean 233 steps and 1.6 failed actions. Chart: [`results/step1_wastes.png`](results/step1_wastes.png).
 
----
+Not yet done: repeated-run statistics with dispersion, a formal hypothesis and metric set (Phase 2).
 
-## C. Understand the investigation
+## Known limitations
+- No communication: robots find wastes only by walking next to them.
+- With `n_waste` not a multiple of 4, the leftovers cannot be completed.
+- The yellow waste dropped at a border is found by chance, which is slow.
+- A pickup race (two robots target the same waste) causes the failed actions.
 
-### 11. Stages and hypotheses
+## Plan (Phase 2)
+1. Step 2: messages (mailbox), waste and hand-over announcements, claims.
+2. Step 3: noisy perception and message loss/delay, Bayesian beliefs, utility-based decisions.
+3. Step 4: `MockSupervisor`, `SymbolicSupervisor`, `LLMSupervisor` with schema validation, fallback and caching.
+4. Experiments over at least 10 seeds with mean and dispersion, reports in `docs/`.
 
-| Stage | Topic | Research question | Hypothesis |
-|-------|-------|-------------------|------------|
-| 1 | Emergence, no communication | How can local decisions yield collective performance? | TODO: a simple local policy is enough to complete the chain, at some efficiency cost |
-| 2 | Cooperation, communication | Does communication really improve coordination? | TODO: it helps up to a threshold, beyond which message overhead dominates |
-| 3 | Robustness, uncertainty | How does the system degrade and adapt? | TODO: belief-based agents degrade more gracefully than step-2 agents |
-| 4 | Supervision, LLM | Does the LLM provide measurable value? | TODO |
-
-Step 1 also requires: model design, a deliberate function using a knowledge base, a chart (e.g. wastes over time) and a visualisation.
-
-Step 3 requires at least two of four uncertainty sources, all controlled by constructor parameters:
-- (a) noisy perception, probability increasing with radioactivity
-- (b) unreliable actions
-- (c) unreliable communication, with loss `p_loss` and/or delay
-- (d) permanent agent failures, with hazard rising with radioactivity
-
-Plus: beliefs instead of a certainty map (Bayesian filtering or belief functions, to be justified), an explicit utility-based decision rule, information-gathering actions, and a conflict-resolution policy. `deliberate()` must never see the ground truth.
-
-Step 4 adds a supervisor invoked every N >= 20 steps or on trigger events. It sees only a digest of agent reports and emits a structured directive that biases, never commands, the agents:
-
-```json
-{
-  "assignments": [{"agent_id": "green_3", "role": "collector",
-                   "sector": [[0, 0], [4, 9]], "priority": "green_waste"}],
-  "global": {"risk_threshold": 0.3, "report_frequency": 5},
-  "justification": "<2-3 sentences referring to the digest>"
-}
-```
-
-Guardrails: schema validation, feasibility and safety invariants (for example a green robot is never sent into z2), fallback to the previous valid directive or the symbolic baseline, and no blocking of the simulation. Caching keyed by a hash of the digest, call and token counting.
-
-### 12. Parameters and comparison conditions
-- Step 3: vary one noise parameter at a time; compare step-2 agents against uncertainty-aware agents on the same chart.
-- Step 4: three conditions (no supervisor, `SymbolicSupervisor`, `LLMSupervisor`; `MockSupervisor` for offline and reproducible debugging); cadence N in {10, 25, 50, infinity}; step-3 noise turned up.
-
-### 13. Metrics, runs and seeds
-- Steps to completion, wastes stored, failed or wasted actions, messages exchanged, belief calibration, rejected-directive rate, LLM calls and approximate token cost.
-- At least 10 runs per configuration with fixed seeds (TODO: seed list); report mean and dispersion, never a single run.
-- With the LLM enabled, also report dispersion across two runs with the same seed.
-
-### 14. Results
-TODO: charts (labelled axes and units), tables, interpretation. Store plots in `results/` and traces in `traces/`.
-
-### 15. What worked, failed, surprised
-TODO.
-
----
-
-## D. Understand the team's work
-
-### 16. Decisions
-See [`docs/decision_log.md`](docs/decision_log.md).
-
-### 17. Task allocation
-Group G03 (TODO: names and contributions). See the task board in [`docs/decision_log.md`](docs/decision_log.md).
-
-### 18. AI tools used and verification
-See [`docs/prompt_log.md`](docs/prompt_log.md). AI outputs are verified by running the code, adding tests and checking feasibility constraints; the group remains responsible for scientific choices.
-
-### 19. Limitations and future work
-TODO.
-
-### 20. Learning outcomes
-TODO.
-
-Experiment log: [`docs/experiment_log.md`](docs/experiment_log.md).
-
----
-
-## Deliverables checklist
-- [ ] Clean repo, no temporary files or duplicates, `requirements.txt`, `.gitignore`
-- [ ] No API keys, passwords or personal data
-- [ ] Complete README (this file)
-- [ ] Reproducible experiments, fixed seeds, plots with means and dispersion
-- [ ] Traces for representative runs, comparisons against the required baselines
-- [ ] Step 3 note (1-2 pages): uncertainty model, belief representation, decision rule, conflict resolution, charts
-- [ ] Step 4: three supervisors, traces per condition, charts, audit of three directives (faithful / plausible but unverifiable / contradicted), 2-3 page answers
-- [ ] Final project report in the repository
-
-## Assessment weights
-Multi-agent modelling 25%, understanding interactions 20%, experiments and analysis 25%, uncertainty and LLM evaluation 20%, implementation 10%.
+## Team
+Group G03: <NAMES>. AI usage is logged in [`docs/prompt_log.md`](docs/prompt_log.md).
