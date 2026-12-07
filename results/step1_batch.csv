@@ -1,0 +1,11 @@
+seed,steps,stored,target,complete,failed_actions
+0,254,3,3,True,0
+1,463,3,3,True,0
+2,405,3,3,True,2
+3,305,3,3,True,0
+4,682,3,3,True,1
+5,149,3,3,True,0
+6,422,3,3,True,4
+7,282,3,3,True,2
+8,284,3,3,True,2
+9,583,3,3,True,1

@@ -1,4 +1,4 @@
-# Group: G03 | Created: 2026-12-07 | Members: <NAMES>
+# Group: G03 | Created: 2026-12-07
 """Passive objects (no behaviour): radioactivity, waste disposal zone, waste."""
 import mesa
 

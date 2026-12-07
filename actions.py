@@ -1,4 +1,4 @@
-# Group: G03 | Created: 2026-12-07 | Members: <NAMES>
+# Group: G03 | Created: 2026-12-07
 """Action proposals submitted by agents to Model.do."""
 
 EAST, WEST, NORTH, SOUTH = (1, 0), (-1, 0), (0, 1), (0, -1)

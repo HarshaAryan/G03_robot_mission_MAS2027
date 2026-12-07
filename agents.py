@@ -1,4 +1,4 @@
-# Group: G03 | Created: 2026-12-07 | Members: <NAMES>
+# Group: G03 | Created: 2026-12-07
 """Robot agents: percepts -> deliberate -> do. No communication (step 1)."""
 import mesa
 
@@ -25,13 +25,13 @@ def update(knowledge, percepts):
 
 
 def _allowed_moves(k):
-    """Neighbouring cells that exist and whose radioactivity the robot tolerates."""
+    """Neighbouring cells that exist and whose zone the robot is allowed in."""
     x, y = k["pos"]
     moves = []
     for d in DIRECTIONS:
         target = (x + d[0], y + d[1])
         cell = k["cells"].get(target)
-        if cell is not None and cell["radioactivity"] <= k["max_radioactivity"]:
+        if cell is not None and cell["zone"] <= k["max_zone"]:
             moves.append((d, target))
     return moves
 
@@ -52,10 +52,10 @@ def _toward(k, moves, goal):
 
 
 def _at_east_border(k):
-    """True if the next cell to the east is off the grid or too radioactive."""
+    """True if the next cell to the east is off the grid or in a forbidden zone."""
     x, y = k["pos"]
     east = k["cells"].get((x + 1, y))
-    return east is None or east["radioactivity"] > k["max_radioactivity"]
+    return east is None or east["zone"] > k["max_zone"]
 
 
 def deliberate(knowledge):
@@ -113,8 +113,7 @@ class RobotAgent(mesa.Agent):
     input_color = None
     output_color = None
     need = 2
-    max_radioactivity = 0.33
-    max_zone = 1  # environment-side rule used by Model.do
+    max_zone = 1  # highest zone allowed (perceived by the robot, enforced by Model.do)
     label = "robot"
 
     def __init__(self, model):
@@ -125,7 +124,7 @@ class RobotAgent(mesa.Agent):
             "input": self.input_color,
             "output": self.output_color,
             "need": self.need,
-            "max_radioactivity": self.max_radioactivity,
+            "max_zone": self.max_zone,
             "carrying": [],
             "known_wastes": {},
             "visited": {},
@@ -150,18 +149,18 @@ class GreenAgent(RobotAgent):
     """Zone z1 only: 2 green -> 1 yellow, carried to the z1/z2 border."""
 
     input_color, output_color, need = "green", "yellow", 2
-    max_radioactivity, max_zone, label = 0.33, 1, "green"
+    max_zone, label = 1, "green"
 
 
 class YellowAgent(RobotAgent):
     """Zones z1-z2: 2 yellow -> 1 red, carried to the z2/z3 border."""
 
     input_color, output_color, need = "yellow", "red", 2
-    max_radioactivity, max_zone, label = 0.66, 2, "yellow"
+    max_zone, label = 2, "yellow"
 
 
 class RedAgent(RobotAgent):
     """Zones z1-z3: carries 1 red waste to the disposal zone."""
 
     input_color, output_color, need = "red", None, 1
-    max_radioactivity, max_zone, label = 1.0, 3, "red"
+    max_zone, label = 3, "red"

@@ -1,4 +1,4 @@
-# Group: G03 | Created: 2026-12-07 | Members: <NAMES>
+# Group: G03 | Created: 2026-12-07
 """RobotMission model: grid, scheduling, data collection and Model.do."""
 import mesa
 
@@ -15,8 +15,9 @@ def count_waste(color):
 
 
 class RobotMission(mesa.Model):
-    def __init__(self, width=15, height=10, n_green=3, n_yellow=3, n_red=3,
-                 n_waste=12, max_steps=1000, seed=None):
+    # Defaults = reference configuration of the project brief (section 1.5)
+    def __init__(self, width=24, height=8, n_green=2, n_yellow=2, n_red=1,
+                 n_waste=12, max_steps=2000, seed=None):
         super().__init__(rng=seed)
         self.width, self.height = width, height
         self.zone_width = width // 3
@@ -30,7 +31,8 @@ class RobotMission(mesa.Model):
             for y in range(height):
                 self.grid.place_agent(Radioactivity(self, self.zone_of(x)), (x, y))
 
-        self.disposal_pos = (width - 1, self.random.randrange(height))
+        # Easternmost column, middle row, fixed (brief 1.5)
+        self.disposal_pos = (width - 1, height // 2)
         self.grid.place_agent(WasteDisposalZone(self), self.disposal_pos)
 
         for _ in range(n_waste):
@@ -66,14 +68,16 @@ class RobotMission(mesa.Model):
         return self.n_waste // 4  # 4 green -> 2 yellow -> 1 red
 
     def _cell_content(self, pos):
-        content = {"wastes": [], "robots": 0, "radioactivity": 0.0, "disposal": False}
+        # Robots perceive the zone (1 low, 2 medium, 3 high), never the exact
+        # radioactivity number (brief 1.2 and 3.1).
+        content = {"wastes": [], "robots": 0, "zone": None, "disposal": False}
         for a in self.grid.get_cell_list_contents([pos]):
             if isinstance(a, Waste):
                 content["wastes"].append(a.color)
             elif isinstance(a, RobotAgent):
                 content["robots"] += 1
             elif isinstance(a, Radioactivity):
-                content["radioactivity"] = a.level
+                content["zone"] = a.zone
             elif isinstance(a, WasteDisposalZone):
                 content["disposal"] = True
         return content

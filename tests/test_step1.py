@@ -1,4 +1,4 @@
-# Group: G03 | Created: 2026-12-07 | Members: <NAMES>
+# Group: G03 | Created: 2026-12-07
 import pytest
 
 from actions import EAST, TRANSFORM, move, pickup
@@ -40,6 +40,26 @@ def test_pickup_fails_without_waste():
     m = make_model()
     yellow = next(r for r in m.robots if isinstance(r, YellowAgent))
     assert m._apply(yellow, pickup("yellow")) is False
+
+
+def test_reference_configuration():
+    """Defaults follow section 1.5 of the brief."""
+    m = make_model()
+    assert (m.width, m.height, m.zone_width, m.max_steps) == (24, 8, 8, 2000)
+    counts = {cls: sum(isinstance(r, cls) for r in m.robots)
+              for cls in (GreenAgent, YellowAgent, RedAgent)}
+    assert counts == {GreenAgent: 2, YellowAgent: 2, RedAgent: 1}
+    assert m.disposal_pos == (23, 4)  # easternmost column, middle row, fixed
+    assert m.target_stored == 3
+
+
+def test_robots_perceive_zone_not_radioactivity():
+    """Percepts give the zone (1-3), never the exact radioactivity number."""
+    m = make_model()
+    for r in m.robots:
+        for content in r.percepts["cells"].values():
+            assert content["zone"] in (1, 2, 3)
+            assert "radioactivity" not in content
 
 
 @pytest.mark.parametrize("seed", range(10))
