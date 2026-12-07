@@ -17,7 +17,7 @@ def count_waste(color):
 class RobotMission(mesa.Model):
     def __init__(self, width=15, height=10, n_green=3, n_yellow=3, n_red=3,
                  n_waste=12, max_steps=1000, seed=None):
-        super().__init__(seed=seed)
+        super().__init__(rng=seed)
         self.width, self.height = width, height
         self.zone_width = width // 3
         self.max_steps = max_steps
