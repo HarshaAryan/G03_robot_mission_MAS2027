@@ -1,8 +1,9 @@
 # Group: G03 | Created: 2026-12-07
-"""Robot agents: percepts -> deliberate -> do. No communication (step 1)."""
+"""Robot agents: percepts -> deliberate -> do (+ messages from step 2)."""
 import mesa
 
 from actions import DIRECTIONS, DROP, EAST, TRANSFORM, WAIT, move, pickup
+from communication import WASTE_AVAILABLE
 
 PATIENCE = 30  # steps a robot keeps a partial load before releasing it
 COOLDOWN = 40  # steps it then ignores wastes so another robot can take it
@@ -17,6 +18,13 @@ def update(knowledge, percepts):
     knowledge["last_result"] = percepts["result"]
     knowledge["visited"][pos] = knowledge["visited"].get(pos, 0) + 1
     knowledge["cooldown"] = max(0, knowledge["cooldown"] - 1)
+    # Step 2: reports received from other robots. They are only as good as
+    # the moment they were sent; what the robot sees itself (below) wins.
+    for msg in knowledge["inbox"]:
+        if msg.msg_type == WASTE_AVAILABLE and msg.content["color"] == knowledge["input"]:
+            knowledge["known_wastes"][tuple(msg.content["pos"])] = msg.content["color"]
+    knowledge["received"] += len(knowledge["inbox"])
+    knowledge["inbox"] = []
     for cell_pos, content in cells.items():
         if knowledge["input"] in content["wastes"]:
             knowledge["known_wastes"][cell_pos] = knowledge["input"]
@@ -109,6 +117,21 @@ def deliberate(knowledge):
     return move(_least_visited(k, moves))
 
 
+def compose_messages(knowledge, action, result):
+    """Messages to send after an action (step 2). Reads only `knowledge`.
+
+    Hand-over announcement: a green or yellow robot that has just dropped its
+    output waste at its border tells every robot of the next type where it is.
+    Returns a list of (receiver, msg_type, content).
+    """
+    k = knowledge
+    if action is not DROP or result != "ok" or k["output"] is None:
+        return []
+    if k["output"] not in k["carrying"]:  # a released partial load, not a hand-over
+        return []
+    return [(f"role:{k['output']}", WASTE_AVAILABLE, {"color": k["output"], "pos": k["pos"]})]
+
+
 class RobotAgent(mesa.Agent):
     input_color = None
     output_color = None
@@ -120,6 +143,7 @@ class RobotAgent(mesa.Agent):
         super().__init__(model)
         self.carrying = []
         self.percepts = None
+        self.mailbox = []  # filled by the communication layer
         self.knowledge = {
             "input": self.input_color,
             "output": self.output_color,
@@ -132,14 +156,21 @@ class RobotAgent(mesa.Agent):
             "last_action": None,
             "idle": 0,
             "cooldown": 0,
+            "inbox": [],
+            "received": 0,
         }
 
     def step_agent(self):
+        self.knowledge["inbox"], self.mailbox = self.mailbox, []
         update(self.knowledge, self.percepts)
         self.knowledge["carrying"] = list(self.carrying)
         action = deliberate(self.knowledge)
         self.knowledge["last_action"] = action
         self.percepts = self.model.do(self, action)
+        if self.model.communication:
+            for receiver, msg_type, content in compose_messages(
+                    self.knowledge, action, self.percepts["result"]):
+                self.model.comm.send(self.unique_id, receiver, msg_type, content, self.model.steps)
 
     def step(self):
         self.step_agent()

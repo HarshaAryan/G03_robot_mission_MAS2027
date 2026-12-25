@@ -4,6 +4,7 @@ import mesa
 
 from actions import DIRECTIONS
 from agents import GreenAgent, RedAgent, RobotAgent, YellowAgent
+from communication import CommunicationLayer
 from objects import Radioactivity, Waste, WasteDisposalZone
 
 
@@ -17,8 +18,10 @@ def count_waste(color):
 class RobotMission(mesa.Model):
     # Defaults = reference configuration of the project brief (section 1.5)
     def __init__(self, width=24, height=8, n_green=2, n_yellow=2, n_red=1,
-                 n_waste=12, max_steps=2000, seed=None):
+                 n_waste=12, max_steps=2000, communication=False, seed=None):
         super().__init__(rng=seed)
+        self.communication = communication  # step 2 on/off; off = step 1 behaviour
+        self.comm = CommunicationLayer()
         self.width, self.height = width, height
         self.zone_width = width // 3
         self.max_steps = max_steps
@@ -57,6 +60,7 @@ class RobotMission(mesa.Model):
             "Carried": lambda m: sum(len(r.carrying) for r in m.robots),
             "Stored": lambda m: m.stored,
             "Failed actions": lambda m: m.failed_actions,
+            "Messages": lambda m: m.comm.total_sent,
         })
         self.datacollector.collect(self)
 
@@ -147,6 +151,8 @@ class RobotMission(mesa.Model):
         self.random.shuffle(robots)
         for robot in robots:
             robot.step_agent()
+        if self.communication:
+            self.comm.deliver(self.robots)  # read by each robot at its next turn
         self.datacollector.collect(self)
         if self.stored >= self.target_stored or self.steps >= self.max_steps:
             self.running = False

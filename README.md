@@ -2,7 +2,7 @@
 
 Multi-Agent Systems project (CentraleSupelec, 2026-2027): robots collect, transform and store hazardous waste in a three-zone environment.
 
-Status: **Step 1 (agents without communication) is implemented and runs on the reference configuration of the brief (section 1.5).** Steps 2-4 (communication, uncertainty, supervisor) are planned; hypotheses and metrics are fixed in [`docs/hypotheses_and_metrics.md`](docs/hypotheses_and_metrics.md).
+Status: **Step 1 (agents without communication) is done on the reference configuration of the brief (section 1.5). Step 2 (communication) is in progress: the message layer and hand-over announcements work; claims and discovery messages are next** (open tasks: [`docs/team_tasks.md`](docs/team_tasks.md)). Steps 3-4 (uncertainty, supervisor) are planned; hypotheses and metrics are fixed in [`docs/hypotheses_and_metrics.md`](docs/hypotheses_and_metrics.md).
 
 Course documents: [`docs/brief/`](docs/brief/). Architecture notes: [`docs/multi_agent_robotic_mission_architecture_brief.md`](docs/multi_agent_robotic_mission_architecture_brief.md).
 
@@ -13,10 +13,11 @@ cd G03_robot_mission_MAS2027
 ./run.sh                      # macOS/Linux: creates .venv, installs, opens the visualisation
 ./run.sh headless --seed 0    # one run: prints a summary, saves results/step1_wastes.png
 ./run.sh headless --batch     # reference seeds 0-9: mean and std, saves results/step1_batch.csv and .png
+./run.sh headless --compare   # step 1 vs step 2 on seeds 0-9: results/step2_vs_step1.csv and .png
 python -m pytest              # tests (after activating .venv)
 ```
 
-On Windows use `run.bat`, `run.bat headless --seed 0` and `run.bat headless --batch`. The visualisation is at http://localhost:8765; press play (or step) in the page. Tested with Python 3.14 and Mesa 3.5.
+On Windows use `run.bat`, `run.bat headless --seed 0`, `run.bat headless --batch` and `run.bat headless --compare`. Add `--communication` to `--seed` or `--batch` for step 2 agents; in the visualisation, tick "Step 2: hand-over messages". The visualisation is at http://localhost:8765; press play (or step) in the page. Tested with Python 3.14 and Mesa 3.5.
 
 ---
 
@@ -251,7 +252,8 @@ stateDiagram-v2
 | `actions.py`          | Action proposals: move, pickup, transform, drop, wait                                     |
 | `agents.py`           | `GreenAgent`, `YellowAgent`, `RedAgent`; `update`, `deliberate`, `step_agent` |
 | `model.py`            | `RobotMission`: grid, scheduling, data collection, `do(agent, action)`                |
-| `run.py`              | Headless runs: one seed, or the 10 reference seeds with mean and std                      |
+| `communication.py`    | Step 2: `Message` envelope and `CommunicationLayer` (send, deliver at the end of the step) |
+| `run.py`              | Headless runs: one seed, the 10 reference seeds with mean and std, or step 1 vs step 2    |
 | `server.py`           | Solara visualisation                                                                      |
 | `run.sh`, `run.bat` | One-command launchers                                                                     |
 | `tests/`              | pytest tests                                                                              |
@@ -275,19 +277,38 @@ Visualisation legend: pale green, yellow and pink cells are z1, z2 and z3; colou
 - Observation: with a single red robot, red wastes wait at the z2/z3 border for most of the run. The red robot is the likely bottleneck; this is hypothesis H2 in [`docs/hypotheses_and_metrics.md`](docs/hypotheses_and_metrics.md).
 - Tests: 16 pytest tests pass (reference configuration, zone-only percepts, zone limits, transform and pickup rules, seeds 0-9 complete).
 
+## 6b. Step 2 so far: hand-over announcements (seeds 0-9)
+
+When a green or yellow robot drops its output waste at its border, it sends one message to every robot of the next type: `WASTE_AVAILABLE {color, pos}`. The layer delivers it at the end of the step; the receiver reads it at its next turn and adds the position to its known wastes. Its own percepts override the message. With `communication=False` the run is exactly step 1.
+
+| Metric (same seeds 0-9)                    | Step 1        | Step 2a       |
+| ------------------------------------------ | ------------- | ------------- |
+| Runs completed                             | 10/10         | 10/10         |
+| Steps to completion, mean +/- std          | 382.9 +/- 161.7 | 218.5 +/- 99.1 |
+| Seeds faster than step 1                   |               | 9/10 (seed 3 slower) |
+| Red waste waiting on the grid              | 61.5 %        | 21.1 %        |
+| Failed actions, mean                       | 1.2           | 1.9           |
+| Messages per run                           | 0             | 9             |
+
+- Chart (one grey line per seed, black = mean +/- 1 std): [`results/step2_vs_step1.png`](results/step2_vs_step1.png); per seed: [`results/step2_vs_step1.csv`](results/step2_vs_step1.csv).
+- Reading: telling the next robot where the hand-over waste is removes most of the waiting at the borders, which supports H3 and is consistent with H2 (the waiting, more than the red robot itself, was the cost).
+- Cost: the message goes to both yellow robots, so both walk to the same waste and one pickup fails. That is why failed actions go up, and why claims are the next task (H4).
+- Tests: 31 pytest tests pass (16 for step 1, 15 for step 2).
+
 Logs: [`docs/experiment_log.md`](docs/experiment_log.md), [`docs/decision_log.md`](docs/decision_log.md), [`docs/prompt_log.md`](docs/prompt_log.md).
 
 ## 7. Known limitations
 
-- No communication: robots find wastes only by walking next to them, so the search is slow and the same cell may be visited by several robots.
-- Two robots can target the same waste; the loser's pickup fails (this causes the failed actions).
+- Step 2 only announces hand-overs. The 12 initial green wastes are still found by walking next to them, and the same cell may be visited by several robots.
+- Two robots can target the same waste; the loser's pickup fails. Hand-over announcements make this more frequent until claims are added.
+- Messages are always delivered, one step later (no loss or delay yet; that is step 3).
 - With `n_waste` not a multiple of 4, the leftovers cannot be completed, and the robots do not notice it yet (brief 1.5 asks agents to notice it in that variant).
 - The release rule values (30 and 40 steps) are not tuned.
 - The visualisation prints Mesa deprecation warnings (`make_space_component`, dict portrayals); it works.
 
 ## 8. Plan
 
-1. **Step 2 - communication**: a mailbox per robot; messages with sender, receiver, type, content and timestamp; waste discoveries, hand-over announcements ("yellow dropped at (7, 2)") and claims to avoid two robots chasing the same waste.
+1. **Step 2 - communication**: done: message layer (sender, receiver, type, content, timestamp) and hand-over announcements. Next: claims to stop two robots chasing the same waste, waste-discovery messages, the hand-over waiting-time metric and a message-frequency study ([`docs/team_tasks.md`](docs/team_tasks.md)).
 2. **Step 3 - uncertainty**: noisy perception (mandatory) plus unreliable communication, both scaled by the local radioactivity; a Bayesian belief over {empty, green, yellow, red} per cell with the brief's sensor model and decay towards the prior; an expected-utility decision rule, a tunable re-observe action, a conflict-resolution rule; accuracy and calibration measured.
 3. **Step 4 - supervisor**: `MockSupervisor`, `SymbolicSupervisor` (sector rule of the brief) and `LLMSupervisor`, with schema validation, feasibility checks, fallback, directive lifetime and caching. The professor has said the LLM part may not be realistic and invited our own proposal; the group still has to decide whether to keep it as specified or propose an alternative.
 4. All experiments on the reference configuration, seeds 0-9, mean and dispersion.

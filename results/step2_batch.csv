@@ -1,0 +1,11 @@
+seed,steps,stored,target,complete,failed_actions,messages,red_wait_pct
+0,186,3,3,True,3,9,15.0
+1,109,3,3,True,2,9,22.7
+2,259,3,3,True,1,9,17.3
+3,383,3,3,True,0,9,8.9
+4,368,3,3,True,2,9,6.8
+5,113,3,3,True,0,9,49.1
+6,138,3,3,True,4,9,29.5
+7,160,3,3,True,3,9,23.6
+8,272,3,3,True,2,9,15.8
+9,197,3,3,True,2,9,22.7

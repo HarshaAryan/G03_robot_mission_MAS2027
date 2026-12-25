@@ -36,6 +36,7 @@ model_params = {
     "n_yellow": {"type": "SliderInt", "value": 2, "label": "Yellow robots", "min": 1, "max": 8, "step": 1},
     "n_red": {"type": "SliderInt", "value": 1, "label": "Red robots", "min": 1, "max": 8, "step": 1},
     "n_waste": {"type": "SliderInt", "value": 12, "label": "Initial green wastes", "min": 4, "max": 40, "step": 4},
+    "communication": {"type": "Checkbox", "value": False, "label": "Step 2: hand-over messages"},
     "width": 24,
     "height": 8,
     "seed": 0,
